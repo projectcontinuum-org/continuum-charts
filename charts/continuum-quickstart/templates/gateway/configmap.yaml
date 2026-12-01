@@ -1,0 +1,111 @@
+{{- if .Values.gateway.enabled }}
+{{/*
+nginx configuration of the gateway. The workbench in the browser calls /api-server/,
+/credentials-manager/ and the WebSocket /mqtt on the address it was loaded from, so one
+server block routes all four paths. Upstream names come from _names.tpl.
+
+Two rules shape this file:
+- Upstreams are looked up per request through a `resolver` (variables in proxy_pass), not once at
+  start. With fixed names nginx refuses to start while a Service name does not resolve yet, which
+  happens after `minikube start` until the cluster DNS is up. Now the gateway always starts and
+  answers 502 for a backend that is not reachable yet. nginx does not use the pod's search
+  domains, so every upstream is written as a full name (<service>.<namespace>.svc.<cluster domain>).
+  With a variable, a proxy_pass URI no longer replaces the matched prefix, so the prefix is
+  stripped with an explicit `rewrite`.
+- Only expected Host values are served (see the map below), so a web page on another name that
+  points at 127.0.0.1 (DNS rebinding) cannot reach the platform APIs through the port-forward.
+
+The file is an nginx template: the image fills in ${NGINX_LOCAL_RESOLVERS} (the cluster DNS from
+/etc/resolv.conf) when the container starts; the deployment switches that on.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "continuum-quickstart.gateway.name" . }}
+  labels:
+    {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "gateway") | nindent 4 }}
+data:
+  default.conf.template: |
+    # The cluster DNS, re-checked every 10 seconds so a restarted backend is found again.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+
+    # 1 when the Host header is one the gateway is meant to be reached by, otherwise 0.
+    map $http_host $quickstart_host_allowed {
+        default 0;
+        ~*{{ include "continuum-quickstart.gateway.allowedHosts" . }} 1;
+    }
+
+    server {
+        listen 8080;
+        server_name _;
+
+        # Redirects stay relative: nginx does not know the port the user reached it on
+        # (a port-forward maps 3002 to this container's 8080).
+        absolute_redirect off;
+
+        # Workflow files and node results can be large; stream instead of buffering.
+        client_max_body_size 0;
+        proxy_buffering off;
+
+        # Answers without touching any backend, so the gateway's own health does not depend on them.
+        location = /healthz {
+            access_log off;
+            default_type text/plain;
+            return 200 "ok\n";
+        }
+
+        location = /api-server {
+            return 301 /api-server/;
+        }
+
+        # The prefix is stripped by the rewrite; `break` keeps the request in this location.
+        location /api-server/ {
+            {{- include "continuum-quickstart.gateway.hostGuard" . | nindent 12 }}
+            set $upstream "{{ include "continuum-quickstart.gateway.upstream" (dict "context" $ "host" (include "continuum-quickstart.host.apiServer" .) "port" 8080) }}";
+            rewrite ^/api-server/(.*)$ /$1 break;
+            proxy_pass http://$upstream;
+            {{- include "continuum-quickstart.gateway.proxyHeaders" . | nindent 12 }}
+        }
+
+        location = /credentials-manager {
+            return 301 /credentials-manager/ui/;
+        }
+
+        # The prefix is stripped; the credentials UI detects the prefix itself and calls its API below it.
+        location /credentials-manager/ {
+            {{- include "continuum-quickstart.gateway.hostGuard" . | nindent 12 }}
+            set $upstream "{{ include "continuum-quickstart.gateway.upstream" (dict "context" $ "host" (include "continuum-quickstart.host.credentialsServer" .) "port" 8080) }}";
+            rewrite ^/credentials-manager/(.*)$ /$1 break;
+            proxy_pass http://$upstream;
+            {{- include "continuum-quickstart.gateway.proxyHeaders" . | nindent 12 }}
+        }
+
+        # MQTT over WebSocket. The URI is not rewritten, so /mqtt reaches Mosquitto unchanged.
+        location /mqtt {
+            {{- include "continuum-quickstart.gateway.hostGuard" . | nindent 12 }}
+            set $upstream "{{ include "continuum-quickstart.gateway.upstream" (dict "context" $ "host" (include "continuum-quickstart.host.mosquitto" .) "port" 1884) }}";
+            proxy_pass http://$upstream;
+            {{- include "continuum-quickstart.gateway.proxyHeaders" . | nindent 12 }}
+            {{- include "continuum-quickstart.gateway.websocketHeaders" . | nindent 12 }}
+        }
+
+        {{- if .Values.workbench.enabled }}
+
+        # Everything else is the workbench (its own WebSocket connections need the upgrade headers).
+        location / {
+            {{- include "continuum-quickstart.gateway.hostGuard" . | nindent 12 }}
+            set $upstream "{{ include "continuum-quickstart.gateway.upstream" (dict "context" $ "host" (include "continuum-quickstart.workbench.name" .) "port" 8080) }}";
+            proxy_pass http://$upstream;
+            {{- include "continuum-quickstart.gateway.proxyHeaders" . | nindent 12 }}
+            {{- include "continuum-quickstart.gateway.websocketHeaders" . | nindent 12 }}
+        }
+        {{- else }}
+
+        # The workbench is switched off in this release.
+        location / {
+            default_type text/plain;
+            return 404 "The workbench is disabled (workbench.enabled=false).\n";
+        }
+        {{- end }}
+    }
+{{- end }}

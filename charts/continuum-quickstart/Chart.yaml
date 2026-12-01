@@ -1,0 +1,26 @@
+apiVersion: v2
+name: continuum-quickstart
+description: One-command Continuum for a single local machine (minikube) — infrastructure, platform, workbench and a base worker in one release. Demo credentials, not for production.
+type: application
+version: 0.1.0
+# The platform version this quick start was tested with; the images are pinned in values.yaml.
+appVersion: "0.0.21"
+keywords:
+  - continuum
+  - quickstart
+  - minikube
+maintainers:
+  - name: Project Continuum
+home: https://github.com/projectcontinuum-org
+
+# Both dependencies come from this repository (file://) so the quick start always matches the
+# charts next to it and installs from a clone without a published Helm repository.
+# `continuum-infra` must have its own dependencies built first:
+#   helm dependency build charts/continuum-infra && helm dependency build charts/continuum-quickstart
+dependencies:
+  - name: continuum-infra
+    version: 0.1.5
+    repository: "file://../continuum-infra"
+  - name: continuum-platform
+    version: 0.2.8
+    repository: "file://../continuum-platform"

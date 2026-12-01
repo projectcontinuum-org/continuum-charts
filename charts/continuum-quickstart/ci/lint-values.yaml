@@ -1,0 +1,4 @@
+# Intentionally empty: the chart's defaults must lint and render on their own,
+# so the default scenario needs no overrides. The file exists so chart-testing
+# treats the defaults as the (only) scenario.
+{}

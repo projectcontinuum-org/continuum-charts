@@ -1,0 +1,20 @@
+{{- if .Values.worker.enabled }}
+{{/*
+Scratch volume of the base worker (intermediate workflow data). Owned by the worker alone.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "continuum-quickstart.worker.name" . }}-cache
+  labels:
+    {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "feature-base") | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.worker.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.worker.persistence.size }}
+{{- end }}

@@ -24,6 +24,13 @@ ct lint --config ct.yaml
 
 When you change a chart, update the chart `version` in its `Chart.yaml` and document new values in the README.
 
+The `continuum-quickstart` chart embeds `continuum-infra` and `continuum-platform` from this repository. Build the dependencies in this order before linting it, and when either embedded chart changes, run `helm dependency update charts/continuum-quickstart` and bump the quick start's `version`:
+
+```bash
+helm dependency build charts/continuum-infra
+helm dependency build charts/continuum-quickstart
+```
+
 ## Pull request process
 
 1. Fork the repository and create a branch from `main`.

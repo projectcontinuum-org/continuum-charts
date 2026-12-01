@@ -1,0 +1,78 @@
+{{- /*
+Shown after `helm install` and by `helm status`. Plain words on purpose: the reader is new to Kubernetes.
+The versions come from values so this text cannot drift from what is actually installed.
+*/ -}}
+Continuum {{ .Chart.AppVersion }} is installed as "{{ .Release.Name }}" in the namespace "{{ .Release.Namespace }}".
+
+!! DEMO ONLY !!  This installation uses public example passwords and an example encryption key.
+Use it on your own machine only. Never expose the gateway to a network and never store real
+secrets or real data in it.
+
+{{- if .Values.gateway.enabled }}
+
+1. Wait until everything is running (all pods show "Running" and "1/1" or similar):
+
+     kubectl get pods -n {{ .Release.Namespace }}
+
+   The first start can take a while because the images are large.
+
+2. Open a connection from your computer to Continuum and keep this terminal open:
+
+     kubectl port-forward svc/{{ include "continuum-quickstart.gateway.name" . }} 3002:{{ .Values.gateway.service.port }} -n {{ .Release.Namespace }}
+
+3. Open this address in your browser:
+
+     http://localhost:3002
+{{- if .Values.workbench.enabled }}
+{{- if .Values.sampleWorkflows.enabled }}
+
+4. Start with the example workflow: the first time, the workbench asks whether you trust the
+   authors of the files - choose "Yes, I trust the authors". Then, in the file explorer on the
+   left, open example-workflows/AnomalyDetector.cwf and press Run.
+{{- end }}
+{{- end }}
+
+Check the installation at any time with:
+
+     helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- else }}
+
+The gateway is switched off (gateway.enabled=false), so there is no single address to open.
+Enable it to reach the workbench: --set gateway.enabled=true
+{{- end }}
+
+Versions installed:
+  Continuum platform  {{ .Values.global.continuumPlatformVersion }}
+{{- if .Values.workbench.enabled }}
+  Workbench           {{ .Values.workbench.image.tag }}
+{{- end }}
+{{- if .Values.worker.enabled }}
+  Base worker         {{ .Values.worker.image.tag }}
+{{- end }}
+
+Pause and resume (your data is kept):
+
+     minikube stop        # pause the whole cluster
+     minikube start       # continue where you left off
+
+Remove everything (careful: this DELETES your data):
+
+     helm uninstall {{ .Release.Name }} -n {{ .Release.Namespace }}
+     kubectl delete pvc -l app.kubernetes.io/instance={{ .Release.Name }} -n {{ .Release.Namespace }}
+
+"helm uninstall" deletes the data volumes it created, among them the workbench's home folder with
+your own workflows; the database volumes (PostgreSQL, Kafka, MinIO) stay behind, which is why the
+second command exists. Do not run only the first one and expect to keep your work. (After a
+"minikube stop" and "minikube start", the files of volumes that existed before the restart stay on the
+cluster node's disk until "minikube delete", even though Kubernetes no longer lists them.)
+
+The resources of this installation are always named "continuum-...", whatever the release is
+called, so a second Continuum needs its own namespace.
+{{- if .Values.workbench.enabled }}
+
+To keep your workflow files, copy the workspace to your computer before you uninstall:
+
+     kubectl cp -n {{ .Release.Namespace }} -c workbench $(kubectl get pod -n {{ .Release.Namespace }} -l app.kubernetes.io/component=workbench -o jsonpath='{.items[0].metadata.name}'):/home/continuum/workspace ./continuum-workspace-backup
+
+(The run history and node results live in the databases and are not covered by that copy.)
+{{- end }}

@@ -1,12 +1,13 @@
 # Continuum Helm Charts
 
-This repository contains three Helm charts for deploying Project Continuum on Kubernetes, published as a standard Helm chart repository via GitHub Pages.
+This repository contains four Helm charts for deploying Project Continuum on Kubernetes, published as a standard Helm chart repository via GitHub Pages. **New to Continuum and want to try it on your own computer? Start with the [quick start with minikube](#quick-start-with-minikube-first-time-users).**
 
 Feature workers (e.g. `continuum-feature-base`, `continuum-feature-cheminformatics`, `continuum-feature-ai`, `continuum-feature-knime`) are **not** part of this repository — each lives in its own `continuum-feature-*` repo with its own standalone Helm chart, installable as an independent release into the same namespace as `continuum-infra` and `continuum-platform`. See [Feature worker charts](#feature-worker-charts) below.
 
 
 | Chart                | Description                                                                                                                            | Required |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `continuum-quickstart` | **Quick start for a laptop or workstation** — the infra and platform charts plus a workbench, a base worker and a one-address gateway, in one release for minikube (demo credentials, local use only) | No      |
 | `continuum-infra`    | Core infrastructure services — PostgreSQL, Temporal, Kafka, Schema Registry, Kafka UI, Mosquitto, MinIO                               | Yes      |
 | `continuum-platform` | Application services — API Server, Orchestration Service, Message Bridge, Workbench                                   | Yes      |
 | `continuum-sso`      | Optional Single Sign-On — OAuth2 Proxy with Keycloak OIDC                                                                              | No       |
@@ -65,10 +66,135 @@ helm dependency update ./my-chart
 - Helm v3.12+
 - `kubectl` configured to target your cluster
 
-## Quick Launch with Minikube
+## Quick start with minikube (first-time users)
 
-> [!TIP]
-> **Want to try Continuum in under 5 minutes?** Just copy-paste the commands below — no configuration needed.
+The `continuum-quickstart` chart runs all of Continuum on one computer: infrastructure, platform services, a
+workbench (the editor for workflows), a worker for the standard nodes, and a small gateway, so **one address,
+`http://localhost:3002`, is all you need**. Three example workflows are already in the workbench.
+
+> [!WARNING]
+> **Demo only.** It uses public example passwords and an example encryption key. Use it on your own computer only
+> and never put real data or secrets in it.
+
+**You need:** Docker, [minikube](https://minikube.sigs.k8s.io/docs/start/), [kubectl](https://kubernetes.io/docs/tasks/tools/)
+and [Helm](https://helm.sh/docs/intro/install/); 4 CPUs, 6 GB of memory for Docker (8 GB recommended), about 20 GB of
+disk, and internet for the first start (about 5 GB of images, 15 to 40 minutes). On Windows use WSL 2.
+
+### Start it
+
+```bash
+git clone https://github.com/projectcontinuum-org/continuum-charts.git
+cd continuum-charts
+
+minikube start --driver=docker --cpus=4 --memory=6144
+
+# the infrastructure chart's dependencies must be built before the quick start's
+helm repo add temporal https://go.temporal.io/helm-charts/
+helm repo add bitnami https://charts.bitnami.com/bitnami
+helm dependency build charts/continuum-infra
+helm dependency build charts/continuum-quickstart
+
+helm install continuum charts/continuum-quickstart -n continuum --create-namespace --wait --timeout 45m
+```
+
+### Open Continuum
+
+Keep this running in a terminal, then open **http://localhost:3002**. Answer the first question with
+**Yes, I trust the authors**.
+
+```bash
+kubectl port-forward svc/continuum-gateway 3002:80 -n continuum
+```
+
+### Your first workflow
+
+Open `example-workflows/AnomalyDetector.cwf` in the file explorer and press **Run**. It needs no internet.
+`RESTNode.cwf` and `SensorDataPipeline.cwf` call a web API through a credential named `credential` (create it at
+`http://localhost:3002/credentials-manager/`) and need internet. Check the installation with
+`helm test continuum -n continuum`.
+
+### Stop, start, remove
+
+`minikube stop` / `minikube start` keep everything (run the port-forward again afterwards).
+
+> [!WARNING]
+> `helm uninstall` deletes the workbench volume with **your own workflows**. Copy them out first:
+> `kubectl cp -n continuum -c workbench <workbench-pod>:/home/continuum/workspace ./continuum-workspace-backup`
+
+```bash
+helm uninstall continuum -n continuum
+kubectl delete pvc -l app.kubernetes.io/instance=continuum -n continuum   # leftover database volumes
+minikube delete                                                           # the whole local cluster
+```
+
+### Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| Pods `Pending`, `OOMKilled` or restarting | Too little memory. Give Docker 8 GB, `minikube delete`, start again. |
+| `ImagePullBackOff` / `timed out waiting for the condition` | Slow or limited download. Watch `kubectl get pods -n continuum`; run `helm upgrade --install` again with a longer `--timeout`. |
+| Blank page | Is the port-forward still running and every pod `Running`? Reload. |
+| Empty node palette | `kubectl rollout restart deployment/continuum-feature-base -n continuum` |
+| `continuum-infra-mosquitto` crashes with `Permission denied ... libressl.cnf` | Host AppArmor problem, see [below](#mosquitto-crashes-with-permission-denied--libresslcnf). |
+| `continuum-infra-schema-registry` crashes with a `NullPointerException` | Host kernel problem, see [below](#schema-registry-crashes-with-a-nullpointerexception). |
+
+#### `mosquitto` crashes with `Permission denied ... libressl.cnf`
+
+Seen on Ubuntu 26.04. Minikube's Docker driver runs the container on your host's kernel, and the host's AppArmor
+profile for `/usr/sbin/mosquitto` (`/etc/apparmor.d/mosquitto`) also applies to the container's binary at the same
+path. The profile does not allow reading `/etc/ssl/libressl.cnf`, so the broker exits with
+`Auto configuration failed ... Permission denied ... fopen('/etc/ssl/libressl.cnf', 'rb')`.
+
+Fix without `sudo` (affects the cluster only). AppArmor is tied to the path, so run the same program from another
+path. Apply it once, using your namespace instead of `continuum`:
+
+```bash
+cat > /tmp/mq.json <<'EOF'
+[
+  {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "mq-bin", "emptyDir": {}}},
+  {"op": "add", "path": "/spec/template/spec/containers/0/volumeMounts/-", "value": {"name": "mq-bin", "mountPath": "/tmp/mq-bin"}},
+  {"op": "add", "path": "/spec/template/spec/containers/0/command", "value": ["sh", "-c", "cp /usr/sbin/mosquitto /tmp/mq-bin/mosquitto && exec /tmp/mq-bin/mosquitto -c /mosquitto/config/mosquitto.conf"]}
+]
+EOF
+kubectl patch deployment continuum-infra-mosquitto -n continuum --type=json --patch-file /tmp/mq.json
+kubectl rollout status deployment/continuum-infra-mosquitto -n continuum
+```
+
+Alternative with `sudo`: `sudo apparmor_parser -R /etc/apparmor.d/mosquitto`, then
+`kubectl rollout restart deployment/continuum-infra-mosquitto -n continuum`. This lasts only until AppArmor reloads
+its profiles (a reboot does it) and removes the protection from any `mosquitto` you run directly on the host.
+
+#### `schema-registry` crashes with a `NullPointerException`
+
+Seen on Linux kernel 7.0. The schema-registry image runs Java 11, which cannot read the container limits on this
+kernel, so the JVM management agent fails at start. Confirm it with
+`kubectl logs deploy/continuum-infra-schema-registry -n continuum`; the log ends with
+`Exception thrown by the agent : java.lang.NullPointerException`. Turn off container detection **and** fix the heap
+(otherwise Java sizes its heap from the whole computer and the pod is `OOMKilled`):
+
+```bash
+kubectl set env deployment/continuum-infra-schema-registry -n continuum \
+  JAVA_TOOL_OPTIONS=-XX:-UseContainerSupport SCHEMA_REGISTRY_HEAP_OPTS=-Xmx256M
+```
+
+Schema-registry waits for Kafka, so check that `continuum-infra-kafka-0` is `Running` first.
+
+Both fixes survive `minikube stop` / `minikube start` but are lost on `helm uninstall`; repeat them after a reinstall.
+They were found on one computer (Ubuntu 26.04, kernel 7.0) and are not needed on most hosts.
+
+### Settings
+
+Change values with `--set key=value` or `-f my-values.yaml`; `values.yaml` documents every key, and the infrastructure
+and platform charts are configurable under `continuum-infra.*` and `continuum-platform.*`. The most useful ones:
+`workbench.enabled`, `worker.enabled`, `sampleWorkflows.enabled`, `gateway.service.port`, the image tags
+(`global.continuumPlatformVersion`, `workbench.image.tag`, `worker.image.tag`) and `gateway.extraAllowedHosts` (the
+gateway answers only `localhost` and its own in-cluster name; other `Host` values get `421`). Resource names are fixed
+(`continuum-*`), so a second copy needs its own namespace.
+
+## Advanced: install infra and platform separately (minikube)
+
+The quick start above is the easiest way. If you want to try the individual charts, or the Cluster Manager (which
+starts one workbench per user), install them one at a time.
 
 **Prerequisites:** [Minikube](https://minikube.sigs.k8s.io/docs/start/) and [Helm](https://helm.sh/docs/intro/install/) installed.
 
@@ -128,7 +254,7 @@ helm install continuum-infra ./charts/continuum-infra \
 # Install platform (API Server, Orchestration, Cluster Manager, Credentials Server, Message Bridge)
 helm install continuum-platform ./charts/continuum-platform \
   -n continuum-dev \
-  -f charts/continuum-platform/values-dev.yaml \
+  -f charts/continuum-platform/values-minikube.yaml \
   --wait --timeout 10m
 
 # Verify everything is running
@@ -312,7 +438,7 @@ kubectl get pods -n continuum -l app.kubernetes.io/component=kafka
 
 The platform chart needs credentials to connect to infrastructure services. These must match what was set in Step 3.
 
-For dev, the `values-dev.yaml` file has matching credentials. For production, create a values file:
+For dev, `charts/continuum-platform/values-minikube.yaml` has matching credentials. For production, create a values file:
 
 ```yaml
 # platform-values.yaml
@@ -335,7 +461,7 @@ secrets:
 # Development (from source)
 helm install continuum-platform ./charts/continuum-platform \
   -n continuum \
-  -f charts/continuum-platform/values-dev.yaml \
+  -f charts/continuum-platform/values-minikube.yaml \
   --wait --timeout 10m
 
 # Production (from Helm repo)
@@ -364,8 +490,6 @@ kubectl port-forward svc/continuum-infra-mosquitto 31884:1884 -n continuum
 # API Server
 kubectl port-forward svc/continuum-platform-api-server 8080:8080 -n continuum
 
-# Workbench UI
-kubectl port-forward svc/continuum-platform-workbench 3002:8080 -n continuum
 
 # Temporal UI [optional]
 kubectl port-forward svc/continuum-infra-temporal-web 8082:8080 -n continuum
@@ -376,9 +500,11 @@ kubectl port-forward svc/continuum-infra-kafka-ui 8083:8080 -n continuum
 # MinIO Console [optional]
 kubectl port-forward svc/continuum-infra-minio 9001:9001 -n continuum
 ```
-**Open Workbench in browser** 
+**Open the workbench in your browser**
 
-Open workbench in your browser: [Continuum-Workbench](http://localhost:3002/#/home/node)
+The platform chart has no workbench Service of its own: the Cluster Manager starts one workbench per user (see the
+Cluster Manager above), and the [quick start](#quick-start-with-minikube-first-time-users) ships a single workbench
+behind one address, `http://localhost:3002`.
 
 **Ingress (production):**
 
@@ -522,7 +648,7 @@ helm upgrade continuum-infra ./charts/continuum-infra \
 # Update platform (from source)
 helm upgrade continuum-platform ./charts/continuum-platform \
   -n continuum \
-  -f charts/continuum-platform/values-dev.yaml \
+  -f charts/continuum-platform/values-minikube.yaml \
   --wait --timeout 10m
 ```
 

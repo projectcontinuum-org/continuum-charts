@@ -1,0 +1,395 @@
+# =============================================================================
+# Continuum quick start — values
+# =============================================================================
+# One release that runs the whole of Continuum on a single local machine
+# (minikube): infrastructure, platform services, a single-user workbench, a
+# base worker and an nginx gateway that serves everything from one address.
+#
+# !! DEMO ONLY !!  The passwords and the encryption master key in
+# `demoCredentials` below are PUBLIC example values. This chart is meant for a
+# laptop or workstation only: never expose its gateway to a network, never put
+# real data or real secrets in it, and never reuse these values anywhere else.
+#
+# Structure:
+#   global              shared by the infra and platform charts and read by the worker
+#   demoCredentials     the demo passwords, written once and reused through YAML anchors
+#   continuum-infra     settings of the infrastructure chart (small profile)
+#   continuum-platform  settings of the platform chart (small profile)
+#   gateway / workbench / worker / sampleWorkflows   this chart's own parts
+#
+# Note on the anchors (`&name` / `*name`): changing a password with `--set` only
+# changes the one key you name, not the copies. To change a demo password edit it in
+# `demoCredentials` (every copy follows) and install with `-f` instead of `--set`.
+# =============================================================================
+
+global:
+  # Images are pulled once and then reused from the node, so a restart works
+  # without the internet.
+  imagePullPolicy: IfNotPresent
+
+  # The Continuum platform version this quick start was tested with. It selects the
+  # image tag of api-server, orchestration-service, message-bridge and credentials-server.
+  continuumPlatformVersion: "0.0.21"
+
+  # Image of the small "wait for service X" init containers (also used by the worker).
+  initContainer:
+    image:
+      repository: busybox
+      tag: "1.36"
+
+  imagePullSecrets: []
+
+# -----------------------------------------------------------------------------
+# Demo credentials — PUBLIC example values, local machine only
+# -----------------------------------------------------------------------------
+demoCredentials:
+  postgresPassword: &demoPostgresPassword "demo-postgres-pass"
+  continuumDatabasePassword: &demoContinuumDatabasePassword "demo-continuum-pass"
+  minioRootUser: &demoMinioRootUser "demo-minio-root"
+  minioRootPassword: &demoMinioRootPassword "demo-minio-secret"
+  # 256-bit AES key (base64) the credentials server uses to encrypt stored secrets.
+  credentialsMasterKey: &demoCredentialsMasterKey "0vlRfevA4YFs5ZPFeOq3PCQQTp+qYNhvjePZXYiRro0="
+
+# =============================================================================
+# continuum-infra — PostgreSQL, Kafka, Schema Registry, Mosquitto, MinIO, Temporal
+# =============================================================================
+continuum-infra:
+  # Fixed names so every address in the stack is the same whatever the release is called.
+  # (Another release in the same namespace would clash — one quick start per namespace.)
+  fullnameOverride: continuum-infra
+
+  continuum:
+    postgresql:
+      auth:
+        postgresPassword: *demoPostgresPassword
+        continuumPassword: *demoContinuumDatabasePassword
+      persistence:
+        size: 2Gi
+      # Temporal and Continuum share this database server.
+      maxConnections: 200
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+
+    # Registers the search attributes Continuum needs in Temporal.
+    temporalSearchInit:
+      enabled: true
+
+    kafka:
+      # One broker is enough on one machine; all replication settings must then be 1.
+      replicas: 1
+      persistence:
+        size: 5Gi
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+      podDisruptionBudget:
+        enabled: false
+      topologySpreadConstraints:
+        enabled: false
+      config:
+        autoCreateTopics: "true"
+        logRetentionHours: 168
+        defaultReplicationFactor: "1"
+        minInsyncReplicas: "1"
+        offsetsTopicReplicationFactor: "1"
+        transactionStateLogReplicationFactor: "1"
+        transactionStateLogMinIsr: "1"
+
+    schemaRegistry:
+      replicas: 1
+      # The limit is the infrastructure chart's default (512Mi): the registry's own heap setting
+      # is up to 512 MB, and with a smaller limit Kubernetes kills it once the working set
+      # (about 220-250 MiB after start-up) grows a little.
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          cpu: 250m
+          memory: 512Mi
+
+    # Kafka UI is a developer tool, off by default (enable with
+    # `--set continuum-infra.continuum.kafkaUi.enabled=true`).
+    kafkaUi:
+      enabled: false
+      replicas: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 250m
+          memory: 256Mi
+
+    mosquitto:
+      persistence:
+        size: 256Mi
+        logSize: 128Mi
+      resources:
+        requests:
+          cpu: 25m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+
+    minio:
+      auth:
+        rootUser: *demoMinioRootUser
+        rootPassword: *demoMinioRootPassword
+      persistence:
+        size: 5Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+
+  # Temporal keeps its data in the shared PostgreSQL, so no Cassandra or Elasticsearch.
+  cassandra:
+    enabled: false
+  elasticsearch:
+    enabled: false
+
+  temporal:
+    # Other charts and the search-attribute Job reach Temporal under this fixed name.
+    fullnameOverride: continuum-infra-temporal
+    server:
+      config:
+        # The Temporal setup Job creates the "default" namespace as soon as the frontend answers.
+        # The platform services refuse to start without it, and the search-attribute Job of the
+        # infra chart only runs after Helm has seen every pod ready, so it cannot be relied on
+        # for this (the install would wait for pods that are waiting for the namespace).
+        namespaces:
+          create: true
+          namespace:
+            - name: default
+              retention: 3d
+        persistence:
+          datastores:
+            default:
+              sql:
+                pluginName: postgres12
+                databaseName: temporal
+                connectAddr: "continuum-infra-postgresql:5432"
+                connectProtocol: "tcp"
+                user: postgres
+                password: *demoPostgresPassword
+                maxConns: 20
+                maxIdleConns: 20
+                maxConnLifetime: "1h"
+            visibility:
+              sql:
+                pluginName: postgres12
+                databaseName: temporal_visibility
+                connectAddr: "continuum-infra-postgresql:5432"
+                connectProtocol: "tcp"
+                user: postgres
+                password: *demoPostgresPassword
+                maxConns: 20
+                maxIdleConns: 20
+                maxConnLifetime: "1h"
+      # One replica of every Temporal service.
+      frontend:
+        replicaCount: 1
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        podDisruptionBudget:
+          minAvailable: 0
+      history:
+        replicaCount: 1
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        podDisruptionBudget:
+          minAvailable: 0
+      matching:
+        replicaCount: 1
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        podDisruptionBudget:
+          minAvailable: 0
+      worker:
+        replicaCount: 1
+        resources:
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        podDisruptionBudget:
+          minAvailable: 0
+    # Developer tools, off by default (enable with `--set continuum-infra.temporal.web.enabled=true`).
+    admintools:
+      enabled: false
+    web:
+      enabled: false
+
+# =============================================================================
+# continuum-platform — api-server, orchestration-service, message-bridge, credentials-server
+# =============================================================================
+continuum-platform:
+  fullnameOverride: continuum-platform
+
+  continuum:
+    # The addresses of the infrastructure services are the chart defaults
+    # (continuum-infra-*), which match the fixed names set above.
+
+    secrets:
+      postgresql:
+        username: continuum_owner
+        password: *demoContinuumDatabasePassword
+      minio:
+        rootUser: *demoMinioRootUser
+        rootPassword: *demoMinioRootPassword
+
+    # Small resources. The memory limits are generous on purpose: Spring Boot services
+    # are killed by Kubernetes when they exceed the limit.
+    apiServer:
+      replicas: 1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 384Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+
+    orchestrationService:
+      replicas: 1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 384Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+
+    messageBridge:
+      replicas: 1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 384Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+
+    credentialsServer:
+      replicas: 1
+      encryption:
+        masterKey: *demoCredentialsMasterKey
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+
+    # The api-server keeps workflow data on a volume.
+    cacheStorage:
+      size: 2Gi
+
+    # The cluster-manager starts one workbench per user; the quick start ships a single
+    # workbench of its own instead, so the cluster-manager and its network policy are off.
+    clusterManager:
+      enabled: false
+    networkPolicy:
+      workbenchIsolation:
+        enabled: false
+
+# =============================================================================
+# Gateway — one address for the workbench and the platform
+# =============================================================================
+# The workbench in the browser calls /api-server/, /credentials-manager/ and /mqtt on the
+# same address it was loaded from, so a single nginx in front of everything is what makes
+# one `kubectl port-forward` enough. It is only reachable inside the cluster (ClusterIP).
+gateway:
+  enabled: true
+  image:
+    repository: nginxinc/nginx-unprivileged
+    tag: "1.27-alpine"
+  service:
+    # Port of the Service (the one you forward); the container listens on 8080.
+    port: 80
+  # Names the gateway answers to besides localhost, 127.0.0.1, [::1] and its own Service name.
+  # Requests with any other Host header get "421 Misdirected Request" (protection against a web
+  # page that points its own name at your computer). Add a name here only if you open Continuum
+  # through it, for example behind an SSH tunnel.
+  extraAllowedHosts: []
+  # DNS domain of the cluster; minikube uses the default. The gateway looks its backends up
+  # as <service>.<namespace>.svc.<clusterDomain>.
+  clusterDomain: cluster.local
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
+# =============================================================================
+# Workbench — the single-user Continuum editor
+# =============================================================================
+workbench:
+  enabled: true
+  image:
+    repository: projectcontinuum/continuum-workbench
+    tag: "0.0.15"
+  # The workbench home directory (settings, workflows) lives on this volume.
+  persistence:
+    size: 2Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 3Gi
+
+# =============================================================================
+# Worker — runs the base nodes (data, REST, analytics ...) used by the sample workflows
+# =============================================================================
+worker:
+  # Set to false to run without a worker (the node palette is then empty).
+  enabled: true
+  image:
+    repository: projectcontinuum/continuum-feature-base
+    tag: "0.0.9"
+  # Temporal task queue the worker listens on (must match the base nodes' queue).
+  taskQueue: CONTINUUM_FEATURE_BASE_TASK_QUEUE
+  # Scratch space for intermediate workflow data.
+  persistence:
+    size: 2Gi
+    storageClassName: ""
+    mountPath: /data/continuum-cache
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+# =============================================================================
+# Sample workflows — copied into the workbench workspace on first start
+# =============================================================================
+sampleWorkflows:
+  # Files that already exist are never overwritten, so your edits survive restarts.
+  enabled: true

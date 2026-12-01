@@ -1,0 +1,9 @@
+dependencies:
+- name: continuum-infra
+  repository: file://../continuum-infra
+  version: 0.1.5
+- name: continuum-platform
+  repository: file://../continuum-platform
+  version: 0.2.8
+digest: sha256:1cf63dd1be0fbabd60de8d665369b76b97706e9674c9f66f757e7e1df538ee76
+generated: "2026-12-01T10:55:33.277267952+05:30"
