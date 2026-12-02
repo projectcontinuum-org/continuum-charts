@@ -5,7 +5,7 @@ Components:
   - Temporal (workflow orchestration)
   - Kafka (KRaft cluster)
   - Schema Registry
-  - Kafka UI
+  - Redpanda Console
   - Mosquitto (MQTT broker)
   - MinIO (S3-compatible object storage)
 
@@ -18,8 +18,8 @@ Access monitoring UIs via port-forward:
   # Temporal UI
   kubectl port-forward svc/{{ .Release.Name }}-temporal-web 8080:8080 -n {{ .Release.Namespace }}
 
-  # Kafka UI
-  kubectl port-forward svc/{{ include "continuum-infra.kafka-ui.fullname" . }} 8082:8080 -n {{ .Release.Namespace }}
+  # Redpanda Console
+  kubectl port-forward svc/{{ include "continuum-infra.redpanda-console.fullname" . }} 8082:8080 -n {{ .Release.Namespace }}
 
   # MinIO Console
   kubectl port-forward svc/{{ include "continuum-infra.minio.fullname" . }} 9001:9001 -n {{ .Release.Namespace }}

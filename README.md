@@ -8,7 +8,7 @@ Feature workers (e.g. `continuum-feature-base`, `continuum-feature-cheminformati
 | Chart                | Description                                                                                                                            | Required |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | `continuum-quickstart` | **Quick start for a laptop or workstation** — the infra and platform charts plus a workbench, a base worker and a one-address gateway, in one release for minikube (demo credentials, local use only) | No      |
-| `continuum-infra`    | Core infrastructure services — PostgreSQL, Temporal, Kafka, Schema Registry, Kafka UI, Mosquitto, MinIO                               | Yes      |
+| `continuum-infra`    | Core infrastructure services — PostgreSQL, Temporal, Kafka, Schema Registry, Redpanda Console, Mosquitto, MinIO                       | Yes      |
 | `continuum-platform` | Application services — API Server, Orchestration Service, Message Bridge, Workbench                                   | Yes      |
 | `continuum-sso`      | Optional Single Sign-On — OAuth2 Proxy with Keycloak OIDC                                                                              | No       |
 
@@ -323,7 +323,7 @@ In production, the base `values.yaml` configures Cassandra for high-throughput d
                         │  └──────────────┘  │(3-node)   │  │ MinIO  │ │
                         │                    └───────────┘  └────────┘ │
                         │  ┌──────────┐  ┌──────────────┐              │
-                        │  │Kafka UI  │  │Elasticsearch │  ┌────────┐ │
+                        │  │Redpanda  │  │Elasticsearch │  ┌────────┐ │
                         │  └──────────┘  └──────────────┘  │PostgreSQL│ │
                         │                                  └────────┘ │
                         └─────────────────────────────────────────────┘
@@ -494,8 +494,8 @@ kubectl port-forward svc/continuum-platform-api-server 8080:8080 -n continuum
 # Temporal UI [optional]
 kubectl port-forward svc/continuum-infra-temporal-web 8082:8080 -n continuum
 
-# Kafka UI [optional]
-kubectl port-forward svc/continuum-infra-kafka-ui 8083:8080 -n continuum
+# Redpanda Console [optional]
+kubectl port-forward svc/continuum-infra-redpanda-console 8083:8080 -n continuum
 
 # MinIO Console [optional]
 kubectl port-forward svc/continuum-infra-minio 9001:9001 -n continuum

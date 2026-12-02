@@ -9,7 +9,7 @@
 #   - Temporal            (workflow orchestration — official subchart)
 #   - Kafka (KRaft)       (event streaming)
 #   - Schema Registry     (Avro / JSON-Schema management for Kafka)
-#   - Kafka UI            (browser-based Kafka inspection)
+#   - Redpanda Console    (browser-based Kafka inspection)
 #   - Mosquitto           (lightweight MQTT broker)
 #   - MinIO               (S3-compatible object storage)
 #
@@ -46,7 +46,7 @@ global:
       tag: "1.36"
 
   # Labels applied to every resource created directly by this chart's own
-  # templates (postgresql, kafka, kafkaUi, schemaRegistry, mosquitto, minio,
+  # templates (postgresql, kafka, redpandaConsole, schemaRegistry, mosquitto, minio,
   # temporalSearchInit), merged underneath each component's own `labels`.
   # NOTE: because Helm does not template values.yaml, this does NOT
   # automatically propagate into the cassandra/elasticsearch/temporal
@@ -313,14 +313,14 @@ continuum:
       service: {}
 
   # ---------------------------------------------------------------------------
-  # Kafka UI — browser-based cluster inspection tool
+  # Redpanda Console — browser-based Kafka cluster inspection tool
   # ---------------------------------------------------------------------------
-  kafkaUi:
+  redpandaConsole:
     enabled: true
 
     image:
-      repository: provectuslabs/kafka-ui
-      tag: "v0.7.2"
+      repository: docker.redpanda.com/redpandadata/console
+      tag: "v3.15.0"
 
     replicas: 1
 
