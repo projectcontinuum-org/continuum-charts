@@ -113,6 +113,10 @@ Open `example-workflows/AnomalyDetector.cwf` in the file explorer and press **Ru
 `http://localhost:3002/credentials-manager/`) and need internet. Check the installation with
 `helm test continuum -n continuum`.
 
+The example workflows are saved with `"version": 1` (the workflow file-format version the platform accepts) and have no
+workflow-level `id`. A workflow without `version` is refused (HTTP 400), so a `.cwf` file from an older workbench needs
+`"version": 1` added, and its workflow-level `id` removed.
+
 ### Stop, start, remove
 
 `minikube stop` / `minikube start` keep everything (run the port-forward again afterwards).

@@ -1,5 +1,5 @@
 {
-    "id": "fb5607f3406536dc8e529a5f7a63dcbbf49958f93ec27d3eafb9606ea7fb950e",
+    "version": 1,
     "name": "/Users/L001418/Projects/ContinuumWorkflow/example-workflows/RESTNode.cwf",
     "active": false,
     "nodes": [
