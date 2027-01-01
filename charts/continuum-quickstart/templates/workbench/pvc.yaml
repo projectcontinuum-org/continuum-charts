@@ -1,0 +1,21 @@
+{{- if .Values.workbench.enabled }}
+{{/*
+Home directory of the workbench (settings, workflows, workspace). It is a volume so everything
+the user saves survives a pod restart, a `minikube stop` and an upgrade.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "continuum-quickstart.workbench.name" . }}
+  labels:
+    {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "workbench") | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.workbench.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.workbench.persistence.size }}
+{{- end }}

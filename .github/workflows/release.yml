@@ -43,9 +43,11 @@ jobs:
           helm repo add bitnami https://charts.bitnami.com/bitnami
 
       - name: Build chart dependencies
+        # continuum-quickstart embeds continuum-infra, so build that one first.
         run: |
+          helm dependency build charts/continuum-infra
           for chart in charts/*/; do
-            if [ -f "$chart/Chart.lock" ]; then
+            if [ -f "$chart/Chart.lock" ] && [ "$chart" != "charts/continuum-infra/" ]; then
               helm dependency build "$chart"
             fi
           done

@@ -1,0 +1,17 @@
+{{- if and .Values.workbench.enabled .Values.sampleWorkflows.enabled }}
+{{/*
+The example workflows shipped with the chart (files/example-workflows). The init container of the
+workbench copies them into the user's workspace on start-up.
+
+These files are copies of continuum-local-setup/docker/example-workflows; keep them in step when
+the examples there change.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "continuum-quickstart.workbench.name" . }}-samples
+  labels:
+    {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "workbench") | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/example-workflows/*.cwf").AsConfig | nindent 2 }}
+{{- end }}

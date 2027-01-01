@@ -1,0 +1,20 @@
+{{- if .Values.workbench.enabled }}
+{{/*
+ClusterIP Service of the workbench; the gateway is the only intended client.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "continuum-quickstart.workbench.name" . }}
+  labels:
+    {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "workbench") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "continuum-quickstart.selectorLabels" (dict "context" $ "component" "workbench") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+{{- end }}

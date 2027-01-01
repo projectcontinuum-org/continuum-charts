@@ -1,0 +1,22 @@
+{{- if .Values.continuum.redpandaConsole.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "continuum-infra.redpanda-console.fullname" . }}
+  labels:
+    {{- include "continuum-infra.componentLabels" (dict "context" $ "component" "redpanda-console" "extra" .Values.continuum.redpandaConsole.labels.service) | nindent 4 }}
+  {{- with (include "continuum-infra.componentAnnotations" (dict "context" $ "extra" .Values.continuum.redpandaConsole.annotations.service)) }}
+  annotations:
+    {{- nindent 4 . }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/component: redpanda-console
+    {{- include "continuum-infra.selectorLabels" . | nindent 4 }}
+{{- end }}

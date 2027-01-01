@@ -1,0 +1,64 @@
+{{- if .Values.gateway.enabled }}
+{{/*
+`helm test <release>`: a short-lived pod that calls the gateway routes a browser needs and fails
+if any answers with a non-success status. HTTP only, so it also works on a cluster without
+WebSocket tooling; the /mqtt WebSocket itself is not covered here.
+
+busybox `wget` exits non-zero on 4xx/5xx and follows redirects, so every route is a plain call.
+The pod is deleted after a successful run (and before the next one) so tests can be repeated.
+*/}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "continuum-quickstart.gateway.name" . }}-test
+  labels:
+    {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  {{- with .Values.global.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: check-gateway
+      image: "{{ .Values.global.initContainer.image.repository }}:{{ .Values.global.initContainer.image.tag }}"
+      imagePullPolicy: {{ .Values.global.imagePullPolicy | default "IfNotPresent" }}
+      env:
+        - name: GATEWAY
+          value: {{ printf "http://%s" (include "continuum-quickstart.address.gateway" .) | quote }}
+      command:
+        - sh
+        - -c
+        - |
+          failed=0
+          # Call one route; remember a failure but keep going so the log lists every broken route.
+          check() {
+            if wget -q -T 20 -O /dev/null "${GATEWAY}$1"; then
+              echo "OK    $1"
+            else
+              echo "FAIL  $1"
+              failed=1
+            fi
+          }
+          check /healthz
+          {{- if .Values.workbench.enabled }}
+          check /
+          {{- end }}
+          check /api-server/actuator/health
+          check /credentials-manager/ui/
+          exit "$failed"
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+{{- end }}

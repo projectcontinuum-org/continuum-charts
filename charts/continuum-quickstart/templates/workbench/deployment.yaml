@@ -1,0 +1,120 @@
+{{- if .Values.workbench.enabled }}
+{{/*
+The single-user workbench (Theia based editor). One replica with a Recreate strategy because the
+home volume can only be attached to one pod at a time.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "continuum-quickstart.workbench.name" . }}
+  labels:
+    {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "workbench") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "continuum-quickstart.selectorLabels" (dict "context" $ "component" "workbench") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "continuum-quickstart.componentLabels" (dict "context" $ "component" "workbench") | nindent 8 }}
+      {{- if .Values.sampleWorkflows.enabled }}
+      annotations:
+        # Changed sample files roll the pod so the init container copies the new ones.
+        checksum/samples: {{ include (print $.Template.BasePath "/workbench/configmap-samples.yaml") . | sha256sum }}
+      {{- end }}
+    spec:
+      # The image runs as the "continuum" user (uid 1000); the volume must be writable by it.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if .Values.sampleWorkflows.enabled }}
+      initContainers:
+        # Puts the example workflows into the workspace. `cp -n` never overwrites a file that
+        # already exists, so a user's edits to an example survive every restart and upgrade.
+        - name: copy-sample-workflows
+          image: "{{ .Values.global.initContainer.image.repository }}:{{ .Values.global.initContainer.image.tag }}"
+          imagePullPolicy: {{ .Values.global.imagePullPolicy | default "IfNotPresent" }}
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /home/continuum/workspace/example-workflows
+              cp -n /samples/* /home/continuum/workspace/example-workflows/
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: home
+              mountPath: /home/continuum
+            - name: samples
+              mountPath: /samples
+              readOnly: true
+      {{- end }}
+      containers:
+        - name: workbench
+          image: "{{ .Values.workbench.image.repository }}:{{ .Values.workbench.image.tag }}"
+          imagePullPolicy: {{ .Values.global.imagePullPolicy | default "IfNotPresent" }}
+          # Same restrictions as every other container of this chart: the editor runs as a
+          # normal user and needs no extra privileges or Linux capabilities.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: HOME
+              value: /home/continuum
+            # Where the workbench's AI assistant finds the platform's MCP endpoint.
+            - name: CONTINUUM_API_SERVER_MCP_URL
+              value: "http://{{ include "continuum-quickstart.address.apiServer" . }}/mcp"
+          # The first start of the editor is slow, so allow up to ten minutes before giving up.
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.workbench.resources | nindent 12 }}
+          volumeMounts:
+            - name: home
+              mountPath: /home/continuum
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: home
+          persistentVolumeClaim:
+            claimName: {{ include "continuum-quickstart.workbench.name" . }}
+        {{- if .Values.sampleWorkflows.enabled }}
+        - name: samples
+          configMap:
+            name: {{ include "continuum-quickstart.workbench.name" . }}-samples
+        {{- end }}
+{{- end }}

@@ -86,8 +86,8 @@ annotations:
 {{- include "continuum-infra.fullname" . -}}-schema-registry
 {{- end }}
 
-{{- define "continuum-infra.kafka-ui.fullname" -}}
-{{- include "continuum-infra.fullname" . -}}-kafka-ui
+{{- define "continuum-infra.redpanda-console.fullname" -}}
+{{- include "continuum-infra.fullname" . -}}-redpanda-console
 {{- end }}
 
 {{- define "continuum-infra.mosquitto.fullname" -}}
