@@ -19,7 +19,7 @@ home: https://github.com/projectcontinuum-org
 #   helm dependency build charts/continuum-infra && helm dependency build charts/continuum-quickstart
 dependencies:
   - name: continuum-infra
-    version: 0.1.5
+    version: 0.1.6
     repository: "file://../continuum-infra"
   - name: continuum-platform
     version: 0.2.8
