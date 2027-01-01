@@ -1,6 +1,6 @@
 # Continuum Helm Charts
 
-This repository contains four Helm charts for deploying Project Continuum on Kubernetes, published as a standard Helm chart repository via GitHub Pages. **New to Continuum and want to try it on your own computer? Start with the [quick start with minikube](#quick-start-with-minikube-first-time-users).**
+This repository contains three Helm charts for deploying Project Continuum on Kubernetes, published as a standard Helm chart repository via GitHub Pages. **New to Continuum and want to try it on your own computer? Start with the [quick start with minikube](#quick-start-with-minikube-first-time-users).**
 
 Feature workers (e.g. `continuum-feature-base`, `continuum-feature-cheminformatics`, `continuum-feature-ai`, `continuum-feature-knime`) are **not** part of this repository — each lives in its own `continuum-feature-*` repo with its own standalone Helm chart, installable as an independent release into the same namespace as `continuum-infra` and `continuum-platform`. See [Feature worker charts](#feature-worker-charts) below.
 
@@ -10,7 +10,8 @@ Feature workers (e.g. `continuum-feature-base`, `continuum-feature-cheminformati
 | `continuum-quickstart` | **Quick start for a laptop or workstation** — the infra and platform charts plus a workbench, a base worker and a one-address gateway, in one release for minikube (demo credentials, local use only) | No      |
 | `continuum-infra`    | Core infrastructure services — PostgreSQL, Temporal, Kafka, Schema Registry, Redpanda Console, Mosquitto, MinIO                       | Yes      |
 | `continuum-platform` | Application services — API Server, Orchestration Service, Message Bridge, Workbench                                   | Yes      |
-| `continuum-sso`      | Optional Single Sign-On — OAuth2 Proxy with Keycloak OIDC                                                                              | No       |
+
+> **Note on SSO:** this repository does **not** ship a `continuum-sso` chart. Continuum delegates authentication to an ingress or auth layer in front of it and trusts the `x-continuum-user-id` (and `x-continuum-user-groups` for admin) headers that layer sets. To add single sign-on, bring your own authenticated ingress — for example Keycloak with an OAuth2 Proxy that sets those headers from the authenticated session and strips any client-supplied value. See [Trust and tenancy](https://docs.projectcontinuum.org/architecture/trust-and-tenancy) and [Security operations](https://docs.projectcontinuum.org/deployment/security-operations) in the docs for the full contract.
 
 ## Helm Repository
 
@@ -513,111 +514,7 @@ behind one address, `http://localhost:3002`.
 **Ingress (production):**
 
 For external access, configure your own Ingress resources or use an ingress controller.
-If you need OAuth2 authentication with Keycloak, deploy the `continuum-sso` chart:
-
-**Step 1: Create the Keycloak database in PostgreSQL**
-
-First, connect to the PostgreSQL pod and create the Keycloak database:
-
-```bash
-# Connect to PostgreSQL
-kubectl exec -it continuum-infra-postgresql-0 -n continuum-dev -- psql -U postgres
-
-# Run these SQL commands:
-CREATE USER keycloak WITH PASSWORD 'dev-keycloak-pass';
-CREATE DATABASE keycloak OWNER keycloak;
-GRANT ALL PRIVILEGES ON DATABASE keycloak TO keycloak;
-\c keycloak
-GRANT ALL ON SCHEMA public TO keycloak;
-\q
-```
-
-**Step 2: Create the required Kubernetes secrets**
-
-```bash
-# Create the Keycloak admin credentials secret
-kubectl create secret generic keycloak-admin \
-  --from-literal=admin-user=admin \
-  --from-literal=admin-password=admin \
-  -n continuum-dev
-
-# Create the OAuth2 Proxy cookie secret (32-byte random string)
-kubectl create secret generic oauth2-proxy-cookie \
-  --from-literal=cookie-secret=$(openssl rand -base64 32 | head -c 32) \
-  -n continuum-dev
-
-# Create the Keycloak client credentials secret (placeholder - update after Keycloak setup)
-kubectl create secret generic oauth2-proxy-client-creds \
-  --from-literal=client-id=REPLACE_WITH_CLIENT_ID \
-  --from-literal=client-secret=REPLACE_WITH_CLIENT_SECRET \
-  -n continuum-dev
-```
-
-**Step 3: Install the SSO chart**
-
-```bash
-helm install continuum-sso ./charts/continuum-sso \
-  -n continuum-dev \
-  -f charts/continuum-sso/values-dev.yaml \
-  --wait
-```
-
-**Step 4: Configure Keycloak realm and client**
-
-```bash
-# Port-forward to Keycloak
-kubectl port-forward svc/continuum-sso-keycloak 8080:8080 -n continuum-dev
-
-# Open http://localhost:8080 and login with admin/admin
-# 1. Create a realm named "continuum"
-# 2. Create a client with:
-#    - Client ID: continuum
-#    - Client authentication: ON
-#    - Valid redirect URIs:
-#      - https://auth.192.168.49.2.nip.io/oauth2/callback (OAuth2 Proxy callback)
-#      - https://continuum.192.168.49.2.nip.io/auth/keycloak-callback (Landing page callback for direct IdP flows)
-#    - Web origins: https://*.192.168.49.2.nip.io
-# 3. Copy the client secret from Credentials tab
-```
-
-**Step 5: Configure Identity Providers (optional - for SSO buttons)**
-
-To enable "Sign in with Google/GitHub/etc" buttons on the landing page:
-
-1. In Keycloak, go to Identity Providers
-2. Add providers (Google, GitHub, etc.) with their respective OAuth credentials
-3. Use the provider alias (e.g., `google`, `github`) - the landing page uses these as `kc_idp_hint`
-
-The landing page will redirect directly to Keycloak with `kc_idp_hint` parameter, which skips the Keycloak login page and goes straight to the selected IdP.
-
-**Step 6: Update the oauth2-proxy-client-creds secret with the actual client secret**
-
-```bash
-# Delete and recreate with the actual secret
-kubectl delete secret oauth2-proxy-client-creds -n continuum-dev
-kubectl create secret generic oauth2-proxy-client-creds \
-  --from-literal=client-id=continuum \
-  --from-literal=client-secret=YOUR_ACTUAL_CLIENT_SECRET \
-  -n continuum-dev
-
-# Restart oauth2-proxy to pick up the new secret
-kubectl rollout restart deployment continuum-sso-oauth2-proxy -n continuum-dev
-```
-
-Then configure your ingress annotations to use oauth2-proxy:
-
-```yaml
-# Example ingress with oauth2-proxy authentication
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: my-protected-ingress
-  annotations:
-    nginx.ingress.kubernetes.io/auth-url: "http://continuum-sso-oauth2-proxy.continuum-dev.svc.cluster.local:4180/oauth2/auth"
-    nginx.ingress.kubernetes.io/auth-signin: "https://auth.192.168.49.2.nip.io/oauth2/start?rd=$escaped_request_uri"
-spec:
-  # ... your ingress spec
-```
+For single sign-on, bring your own authenticated ingress (for example Keycloak + OAuth2 Proxy) that sets the `x-continuum-user-id` and `x-continuum-user-groups` headers from the authenticated session and strips any client-supplied value. Continuum trusts those headers; it does not implement authentication itself. See [Trust and tenancy](https://docs.projectcontinuum.org/architecture/trust-and-tenancy) and [Security operations](https://docs.projectcontinuum.org/deployment/security-operations) in the docs for the full contract and the cluster-internal paths (MQTT, node registration) that an HTTP ingress does not cover.
 
 ## Smoke Test
 
